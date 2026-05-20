@@ -132,15 +132,34 @@ def is_hdr_source(video: Path) -> bool:
 
 
 def is_portrait_source(video: Path) -> bool:
-    """Return True if the video's height > width (portrait / vertical)."""
+    """Return True if the video displays as portrait (height > width).
+
+    Honors rotation metadata: a 1024x576 stream flagged rotation=±90 displays
+    as 576x1024 and is reported as portrait. ffmpeg auto-rotates at decode,
+    so the filter chain sees the rotated frames — `is_portrait_source` must
+    agree with that view or scale=W:-2 vs scale=-2:H picks the wrong axis.
+    """
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height",
-             "-of", "csv=p=0", str(video)],
+             "-show_entries", "stream=width,height:stream_side_data=rotation",
+             "-of", "default=noprint_wrappers=1:nokey=0", str(video)],
             capture_output=True, text=True, check=True,
         )
-        w, h = map(int, out.stdout.strip().split(","))
+        w = h = 0
+        rotation = 0
+        for line in out.stdout.splitlines():
+            if line.startswith("width="):
+                w = int(line.split("=", 1)[1])
+            elif line.startswith("height="):
+                h = int(line.split("=", 1)[1])
+            elif line.startswith("rotation="):
+                try:
+                    rotation = int(float(line.split("=", 1)[1]))
+                except ValueError:
+                    pass
+        if abs(rotation) % 180 == 90:
+            w, h = h, w
         return h > w
     except Exception:
         return False
